@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -5,74 +6,334 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nikolai.karabush Online</title>
 <style>
-body {
-  background: #080e25;
-  color: white;
-  font-family: Arial, sans-serif;
-  text-align: center;
-  padding: 25px;
-}
-h1 { color: gold; }
-button {
-  background: #245cff;
-  color: white;
-  border: none;
-  border-radius: 15px;
-  padding: 20px;
-  font-size: 22px;
-  width: 100%;
-  max-width: 400px;
-}
-#result {
-  font-size: 24px;
-  margin-top: 30px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+*{box-sizing:border-box}
+body{background:#080e25;color:white;font-family:Arial,sans-serif;text-align:center;padding:20px;margin:0}
+main{max-width:850px;margin:auto}
+h1{color:gold;font-size:clamp(22px,5vw,42px)}
+button,input{width:100%;padding:16px;margin:7px 0;border-radius:14px;font-size:19px;border:0}
+button{background:#245cff;color:white;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+input{background:#202943;color:white;border:1px solid #485471}
+.panel{background:#141d36;padding:20px;border-radius:20px;margin:15px 0}
+#code,#timer{font-size:44px;color:gold;font-weight:bold}
+#buzz{background:#e52339;border-radius:50%;width:240px;height:240px;font-size:32px;box-shadow:0 8px #850c20}
+#yes{background:#159447}
+#no{background:#d32f42}
+#qr{background:white;padding:12px;width:max-content;max-width:100%;margin:15px auto}
+#message{color:#ffd75e;white-space:pre-wrap}
+#question{font-size:28px;overflow-wrap:anywhere}
+.player{display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid #34405d;gap:12px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
+<main>
 <h1>NIKOLAI.KARABUSH</h1>
 <h2>ONLINE QUIZ</h2>
+
+<section id="home">
+<div class="panel">
 <button id="create">Создать игру</button>
-<div id="result"></div>
+</div>
+<div class="panel">
+<h2>Подключиться к игре</h2>
+<input id="joinCode" placeholder="Код комнаты" maxlength="6" autocapitalize="characters">
+<input id="nickname" placeholder="Твоё имя" maxlength="30">
+<button id="join">Войти в игру</button>
+</div>
+</section>
+
+<section id="game" hidden>
+<div id="role"></div>
+<div id="code"></div>
+
+<div id="host" hidden>
+<div id="qr"></div>
+<button id="share">Поделиться ссылкой</button>
+</div>
+
+<div class="panel">
+<div id="timer">01:00</div>
+<h2 id="question">Ожидание вопроса</h2>
+<h3 id="active"></h3>
+</div>
+
+<div id="controls" hidden>
+<div class="panel">
+<input id="questionInput" placeholder="Введите вопрос">
+<input id="answerInput" placeholder="Правильный ответ">
+<button id="start">Начать вопрос</button>
+<p id="correctAnswer"></p>
+<button id="yes" disabled>Правильно +100</button>
+<button id="no" disabled>Неправильно −100</button>
+</div>
+</div>
+
+<div id="playerControls" hidden>
+<button id="buzz" disabled>Я ЗНАЮ ОТВЕТ!</button>
+<h2>Твои баллы: <span id="score">0</span></h2>
+</div>
+
+<div class="panel">
+<h2>Таблица результатов</h2>
+<p id="count"></p>
+<div id="players"></div>
+</div>
+<button id="exit">Выйти из комнаты</button>
+</section>
+
+<p id="message" role="status"></p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
 <script type="module">
-import { createClient } from
-'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-const db = createClient(
-  'https://fmgficmcryhduqahflzf.supabase.co',
-  'sb_publishable_5R74ts-4UWy_2CPwiDccGg_mztowGUn'
+const db=createClient(
+'https://fmgficmcryhduqahflzf.supabase.co',
+'sb_publishable_5R74ts-4UWy_2CPwiDccGg_mztowGUn'
 );
 
-const result = document.getElementById('result');
-const button = document.getElementById('create');
+const $=id=>document.getElementById(id);
+let roomId=null;
+let state=null;
+let offset=0;
+let busy=false;
+let polling=false;
+let connected=false;
+let invite='';
+let shownCode='';
 
-button.onclick = async () => {
-  button.disabled = true;
-  result.textContent = 'Подключение...';
-  try {
-    const session = await db.auth.getSession();
-    if (session.error) throw session.error;
-    if (!session.data.session) {
-      const login = await db.auth.signInAnonymously();
-      if (login.error) throw login.error;
-    }
-
-    const { data, error } =
-      await db.rpc('create_game_room');
-
-    if (error) throw error;
-
-    result.textContent =
-      'Комната создана!\nКод: ' + data.code;
-  } catch (e) {
-    result.textContent = 'Ошибка: ' + e.message;
-  } finally {
-    button.disabled = false;
-  }
+const errors={
+'Room not found':'Комната не найдена',
+'Game already started':'Игра уже началась',
+'Room is full':'Комната заполнена',
+'Invalid nickname':'Введите имя от 1 до 30 символов',
+'Access denied':'Нет доступа к комнате',
+'No active answer':'Никто ещё не отвечает'
 };
+
+function message(text){
+$('message').textContent=text;
+}
+
+async function login(){
+const {data,error}=await db.auth.getSession();
+if(error)throw error;
+if(!data.session){
+const result=await db.auth.signInAnonymously();
+if(result.error)throw result.error;
+}
+}
+
+async function rpc(name,args={}){
+const {data,error}=await db.rpc(name,args);
+if(error)throw error;
+return data;
+}
+
+async function action(fn){
+if(busy)return;
+busy=true;
+message('');
+try{
+await fn();
+}catch(e){
+message(errors[e.message]||'Ошибка: '+e.message);
+}finally{
+busy=false;
+updateButtons();
+}
+}
+
+function remaining(){
+if(!state?.question_ends_at)return 0;
+return Math.max(0,Math.ceil(
+(Date.parse(state.question_ends_at)-Date.now()-offset)/1000
+));
+}
+
+function updateButtons(){
+const time=remaining();
+$('timer').textContent=state?.question_id
+?String(Math.floor(time/60)).padStart(2,'0')+':'+String(time%60).padStart(2,'0')
+:'01:00';
+
+const answered=state?.answered_players||[];
+$('buzz').disabled=busy||!connected||!state?.my_player_id||
+!!state?.active_player_id||time<=0||
+answered.includes(state?.my_player_id);
+
+$('yes').disabled=busy||!connected||!state?.active_player_id;
+$('no').disabled=$('yes').disabled;
+$('start').disabled=busy||!connected||
+!!state?.active_player_id||time>0;
+}
+
+function render(){
+$('home').hidden=true;
+$('game').hidden=false;
+$('role').textContent=state.is_host?'ВЕДУЩИЙ':'ИГРОК';
+$('host').hidden=!state.is_host;
+$('controls').hidden=!state.is_host;
+$('playerControls').hidden=state.is_host;
+$('code').textContent=state.code;
+
+$('question').textContent=state.question||'Ожидание вопроса';
+
+$('active').textContent=state.active_player_name
+?'Отвечает: '+state.active_player_name
+:remaining()>0?'Кто знает ответ?':'Ожидание следующего вопроса';
+
+$('correctAnswer').textContent=state.is_host&&state.correct_answer
+?'Правильный ответ: '+state.correct_answer:'';
+
+const players=state.players||[];
+$('count').textContent='Участники: '+players.length+' / 20';
+$('players').replaceChildren();
+
+players.forEach((p,i)=>{
+const row=document.createElement('div');
+row.className='player';
+const name=document.createElement('span');
+name.textContent=(i+1)+'. '+p.nickname;
+const score=document.createElement('strong');
+score.textContent=p.score||0;
+row.append(name,score);
+$('players').append(row);
+});
+
+$('score').textContent=players.find(
+p=>p.id===state.my_player_id
+)?.score||0;
+
+if(state.is_host&&shownCode!==state.code){
+shownCode=state.code;
+const url=new URL(location.href);
+url.search='';
+url.hash='';
+url.searchParams.set('room',state.code);
+invite=url.href;
+$('qr').replaceChildren();
+if(window.QRCode){
+new QRCode($('qr'),{
+text:invite,width:180,height:180
+});
+}else{
+$('qr').textContent='QR недоступен';
+}
+}
+updateButtons();
+}
+
+async function refresh(){
+if(!roomId||polling)return;
+polling=true;
+const requestedRoom=roomId;
+try{
+const data=await rpc('get_game_state',{
+p_room_id:requestedRoom
+});
+if(roomId!==requestedRoom)return;
+state=data;
+offset=Date.parse(state.server_time)-Date.now();
+connected=true;
+render();
+}catch(e){
+connected=false;
+message(errors[e.message]||'Связь: '+e.message);
+updateButtons();
+}finally{
+polling=false;
+}
+}
+
+async function enter(id){
+roomId=id;
+state=null;
+await refresh();
+}
+
+$('create').onclick=()=>action(async()=>{
+await login();
+const data=await rpc('create_game_room');
+await enter(data.room_id);
+});
+
+$('join').onclick=()=>action(async()=>{
+const code=$('joinCode').value.trim().toUpperCase();
+const nickname=$('nickname').value.trim();
+if(!code||!nickname)throw Error('Введите код и имя');
+await login();
+const data=await rpc('join_game_room',{
+p_code:code,p_nickname:nickname
+});
+await enter(data.room_id);
+});
+
+$('start').onclick=()=>action(async()=>{
+const question=$('questionInput').value.trim();
+const answer=$('answerInput').value.trim();
+if(!question||!answer)throw Error('Введите вопрос и ответ');
+await rpc('start_question',{
+p_room_id:roomId,
+p_question:question,
+p_answer:answer
+});
+$('questionInput').value='';
+$('answerInput').value='';
+await refresh();
+});
+
+$('buzz').onclick=()=>action(async()=>{
+const data=await rpc('press_buzzer',{
+p_room_id:roomId
+});
+const reasons={
+already_taken:'Другой игрок нажал первым',
+already_answered:'Ты уже отвечал',
+question_closed:'Время закончилось'
+};
+message(data.success?'Ты отвечаешь!':
+reasons[data.reason]||'Ответ недоступен');
+await refresh();
+});
+
+async function judge(correct){
+await rpc('judge_answer',{
+p_room_id:roomId,p_correct:correct
+});
+await refresh();
+}
+
+$('yes').onclick=()=>action(()=>judge(true));
+$('no').onclick=()=>action(()=>judge(false));
+
+$('share').onclick=()=>action(async()=>{
+if(navigator.share){
+await navigator.share({title:'Nikolai.karabush',url:invite});
+}else{
+await navigator.clipboard.writeText(invite);
+message('Ссылка скопирована');
+}
+});
+
+$('exit').onclick=()=>{
+if(busy)return;
+roomId=null;
+state=null;
+connected=false;
+shownCode='';
+$('game').hidden=true;
+$('home').hidden=false;
+message('');
+};
+
+$('joinCode').value=new URLSearchParams(location.search).get('room')||'';
+
+setInterval(refresh,1000);
+setInterval(updateButtons,200);
 </script>
 </body>
 </html>
